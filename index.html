@@ -50,6 +50,9 @@
   input,select,textarea{font:inherit;font-size:16px;color:var(--ink);background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 10px;width:100%}
   .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
   .reason{font-size:12px;color:var(--sub);margin:10px 0 0;line-height:1.6}
+  .warns{margin-top:10px;display:grid;gap:6px}
+  .warns p{margin:0;background:#fdecea;color:#8a2d1d;border-radius:10px;padding:8px 10px;font-size:13px;line-height:1.6}
+  input.need{border-color:var(--warn);background:#fff6f4}
   .actions{display:flex;gap:10px;margin-top:14px}
   .actions .btn-main{flex:1}
   .btn-ghost{background:#fff;border:1px solid var(--line);color:var(--ink);border-radius:14px;padding:14px 16px;font-size:15px}
@@ -119,6 +122,7 @@
         </div>
       </div>
       <p class="reason" id="reason"></p>
+      <div class="warns" id="warns"></div>
       <div class="countdown" id="countdown"></div>
       <div class="actions">
         <button class="btn-ghost" id="retakeBtn">撮り直す</button>
@@ -163,7 +167,8 @@
 /* ====== 調整しやすい設定 ====== */
 const CATEGORIES = [
   '消耗品費','通信費','旅費交通費','会議費','接待交際費','新聞図書費','研修費',
-  '広告宣伝費','支払手数料','水道光熱費','外注工賃','事務用品費','雑費','事業外（プライベート）'
+  '広告宣伝費','支払手数料','水道光熱費','外注工賃','事務用品費','雑費',
+  '医療費（医療費控除）','事業外（プライベート）'
 ];
 const DETECT = {
   intervalMs: 200,      // 動き判定の間隔
@@ -340,11 +345,31 @@ function showResult(img, d){
   $('fMemo').value = d.items_summary || '';
   $('catBadge').textContent = $('fCategory').value;
   $('reason').textContent = d.reason ? 'AIの判定理由：' + d.reason : '';
+  current.dupRow = d.duplicateRow || 0;
+  const warns = [];
+  if(!$('fDate').value) warns.push('日付が読み取れませんでした。日付を入力してから保存してください。');
+  if(current.dupRow) warns.push(dupMessage(current.dupRow));
+  setWarnings(warns);
   $('resultPane').hidden = false;
   $('resultPane').scrollIntoView({behavior:'smooth', block:'start'});
-  setStatus('内容を確認してください');
-  if(cfg.auto) startCountdown();
+  if(warns.length){
+    setStatus('確認が必要な項目があります');
+    if(navigator.vibrate) navigator.vibrate([60,80,60]);
+  }else{
+    setStatus('内容を確認してください');
+    if(cfg.auto) startCountdown();   // 問題がないときだけ自動保存
+  }
 }
+
+function dupMessage(row){
+  return `スプレッドシートの${row}行目に、同じ日付・同じ金額のレシートがすでにあります。二重登録でなければ「それでも保存する」を押してください。`;
+}
+function setWarnings(list){
+  $('warns').innerHTML = list.map(t=>`<p>⚠ ${esc(t)}</p>`).join('');
+  $('fDate').classList.toggle('need', !$('fDate').value);
+  $('saveBtn').textContent = current && current.dupRow ? 'それでも保存する' : 'スプレッドシートに保存';
+}
+$('fDate').addEventListener('input', ()=> $('fDate').classList.toggle('need', !$('fDate').value));
 
 function startCountdown(){
   stopCountdown();
@@ -367,22 +392,42 @@ async function saveRecord(){
     category: $('fCategory').value, memo: $('fMemo').value.trim(),
     reason: current.data.reason || ''
   };
+  if(!record.date){
+    setWarnings(['日付が読み取れませんでした。日付を入力してから保存してください。'].concat(current.dupRow?[dupMessage(current.dupRow)]:[]));
+    toast('日付を入力してください', true); $('fDate').focus(); return;
+  }
+  if(!Number(record.total)){
+    toast('合計金額を入力してください', true); $('fTotal').focus(); return;
+  }
   $('saveBtn').disabled = true; $('saveBtn').textContent = '保存中…';
   try{
-    const res = await callApi({ action:'save', record, image: current.image.base64, mimeType: current.image.mimeType });
+    const res = await callApi({ action:'save', record, image: current.image.base64, mimeType: current.image.mimeType,
+                                force: !!current.dupRow });
+    if(res.duplicateRow){
+      // 日付などを直した結果、重複が見つかった場合
+      current.dupRow = res.duplicateRow;
+      setWarnings([dupMessage(res.duplicateRow)]);
+      setStatus('確認が必要な項目があります');
+      toast('同じレシートが登録済みかもしれません', true);
+      return;
+    }
     addHistory(record);
     toast(`保存しました（${res.row}行目）`);
     resetForNext();
   }catch(e){
     toast('保存に失敗：' + e.message, true);
   }finally{
-    $('saveBtn').disabled = false; $('saveBtn').textContent = 'スプレッドシートに保存';
+    $('saveBtn').disabled = false;
+    if(current) setWarnings(Array.from($('warns').querySelectorAll('p')).map(p=>p.textContent.replace(/^⚠ /,'')));
+    else $('saveBtn').textContent = 'スプレッドシートに保存';
   }
 }
 
 function resetForNext(){
   stopCountdown();
   current = null;
+  $('warns').innerHTML = '';
+  $('saveBtn').textContent = 'スプレッドシートに保存';
   $('resultPane').hidden = true;
   armed = false; stable = 0;
   $('guide').className = 'guide';
