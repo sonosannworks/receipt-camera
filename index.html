@@ -95,6 +95,7 @@
   <div class="status" id="status">カメラを起動してください</div>
   <div class="tools">
     <button id="shutterBtn" disabled>● 手動で撮る</button>
+    <button id="stopBtn" hidden>■ 終了</button>
     <button id="pickBtn">🖼 写真から</button>
     <input type="file" id="fileInput" accept="image/*" hidden>
   </div>
@@ -195,6 +196,11 @@ renderHistory();
 if(!cfg.url || !cfg.token) setStatus('はじめに ⚙設定 から GAS の URL と合言葉を入れてください');
 
 $('startBtn').onclick = startCamera;
+$('stopBtn').onclick = () => stopCamera('カメラを止めました。また使うときは「カメラを起動」を押してください');
+// ほかのアプリに切り替えたり画面を消したりしたら、電池の節約のためカメラを止める
+document.addEventListener('visibilitychange', () => {
+  if(document.hidden && stream) stopCamera('カメラを止めました（アプリを離れたため）');
+});
 $('shutterBtn').onclick = () => captureAndAnalyze();
 $('pickBtn').onclick = () => $('fileInput').click();
 $('fileInput').onchange = onPickFile;
@@ -218,11 +224,24 @@ async function startCamera(){
     await $('video').play();
     $('startPane').hidden = true;
     $('shutterBtn').disabled = false;
+    $('stopBtn').hidden = false;
     setStatus('レシートを枠に入れて、そのままかざしてください');
     startDetect();
   }catch(e){
     setStatus('カメラを起動できませんでした', 'ブラウザのカメラ許可と、https で開いているかを確認してください');
   }
+}
+
+function stopCamera(msg){
+  clearInterval(timer); timer = null;
+  if(stream){ stream.getTracks().forEach(t => t.stop()); stream = null; }
+  $('video').srcObject = null;
+  prev = null; stable = 0; armed = true; setMeter(0);
+  $('guide').className = 'guide';
+  $('startPane').hidden = false;
+  $('shutterBtn').disabled = true;
+  $('stopBtn').hidden = true;
+  if(msg) setStatus(msg);
 }
 
 function startDetect(){
